@@ -37,11 +37,32 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Wait for branch-based Pages publishing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ $(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type) != legacy ]]; then
+            exit 0
+          fi
+
+          # The branch-based publisher can otherwise overwrite this Vite build.
+          for attempt in {1..60}; do
+            runs=$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+              --json name,status --jq '.[] | select(.name == "pages build and deployment") | .status')
+            if [[ -n "$runs" ]] && ! grep -qvx completed <<< "$runs"; then
+              exit 0
+            fi
+            sleep 5
+          done
+
+          echo 'Timed out waiting for the branch-based Pages build.' >&2
+          exit 1
       - id: deployment
         uses: actions/deploy-pages@v4
